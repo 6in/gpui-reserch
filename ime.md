@@ -51,6 +51,38 @@
 モバイル（Android / iOS のソフトウェアキーボード）は、ミラー方式・`inputmode`・オートコレクトの文脈など、かなり作り込まれている。
 コード上の注力点はデスクトップの日本語 IME よりモバイル側にある。
 
+### 実機検証（ヘッドレス Chromium、2026-12-12）
+
+`crates/gpui_platform_web/examples/hello_web` の `input` サンプルを、nightly-2026-11-30 と trunk 0.22.2 でビルドして検証した。
+
+- ブラウザ: Playwright 付属の Chromium（ヘッドレス）。WebGPU のアダプタが無いため、WebGL2（SwiftShader）にフォールバックした。
+- IME 入力: CDP の `Input.imeSetComposition` / `Input.insertText` で再現（Chromium でハードウェア IME が通るのと同じ経路）。
+- Enter の検証: サンプルに検証用として `enter` → `⏎` を挿入するキーバインドを一時的に追加。ブラウザごとのイベント順序は、合成イベントで再現した。
+- スクリプト: [assets/ime-web/ime_test.js](./assets/ime-web/ime_test.js)
+
+| # | 確認項目 | 結果 |
+|---|---|---|
+| 1 | IME の基準位置 | **問題あり（確認済み）**。入力中も確定後も、隠し textarea は `position:fixed; top:0; left:0`（2×2px）のまま動かない。キャレットは (≈95, 48) にある。実際のデスクトップ IME の候補ウィンドウは、この textarea の位置（ページ左上）に出る。 |
+| 2 | 日本語の表示 | **サンプルのままでは □（豆腐）になる**。Web にはシステムフォントが無く、サンプルは英字フォントしか読み込まないため。IPA ゴシック（約 6MB）を `add_fonts` で追加すると正しく表示された。製品では CJK フォントの同梱か、動的ロード（`on_missing_glyphs`）が必須。 |
+| 3 | 変換中の表示 | 未確定文字列は下線付きで表示される。変換中の文節（注目文節）を選択した状態でも見た目は同じで、文節の区別は出ない。 |
+| 4 | 確定 | `Input.insertText` で「日本語」が正しく確定した。 |
+| 5 | Enter（Chrome / Windows 型: `key:"Process"`, `isComposing:true`） | 問題なし。確定のみで、キーバインドは発火しない。 |
+| 6 | Enter（`key:"Enter"`, `isComposing:true` で届く型） | **不具合**。キーバインドが先に発火して、未確定文字列「さ」が `⏎` で置き換わり、変換中の文字が消えた。`keydown` で composing 判定より先にキーマップへ dispatch しているため。この形でイベントを送るブラウザ（macOS の Chrome などが該当する可能性）では致命的。 |
+| 7 | Enter（Safari 型: `compositionend` の後に `keydown Enter`, `isComposing:false`, `keyCode:229`） | **不具合**。「た」が確定した直後に、Enter のキーバインドも発火した（`た⏎`）。`keyCode 229` を見ていないため。送信ボタン付きのチャット欄なら、確定のつもりで送信される。 |
+
+スクリーンショット:
+
+![IME の基準位置](./assets/ime-web/composing-anchor.png)
+
+![入力シーケンス](./assets/ime-web/sequence.png)
+
+上から: 変換中 / 変換後 / 確定 / Chrome 型 Enter / isComposing 付き Enter（さ → ⏎ で消失）/ Safari 型 Enter（た⏎）。
+CJK フォント無しの表示: [no-cjk-font.png](./assets/ime-web/no-cjk-font.png)
+
+注意:
+- ヘッドレスなので、OS の IME 候補ウィンドウ自体は描画されない。1 は、IME の基準になる要素の位置から判断している。
+- 6・7 は実ブラウザのイベント順序を合成イベントで再現したもの。どのブラウザがどの順序で送るかは、実機での確認が必要。
+
 ### 評価
 - 入力・変換・確定の基本動作はできる。
 - ただしデスクトップブラウザでは、候補ウィンドウの位置ずれがほぼ確実に起きる構造なので、ネイティブ版（macOS / Windows）より日本語入力の体験は劣る。
@@ -75,7 +107,7 @@ macOS の Vim `jj` 問題などは、2026-03 に `prefers_ime_for_printable_keys
 - **macOS**: 実用上問題なし。
 - **Windows**: 入力・変換・確定はできる。ただし、候補ウィンドウの位置、英数キー・半角/全角キーの扱い、TSF 未対応（再変換、IME 側の文脈利用、一部の IME 機能）で、ネイティブアプリより劣る。日本語ユーザー向けの製品なら、事前の検証が必須。
 - **Linux**: 環境依存が大きい。Wayland + fcitx5 が最も安定しやすい。X11 + XIM は IME によって不具合が出る。
-- **Web (WASM)**: 候補ウィンドウが左上に固定される構造で、日本語には不向き（3 章）。
+- **Web (WASM)**: IME の基準が左上に固定される、Safari 型や isComposing 付きの Enter でキーバインドが誤発火する、CJK フォントの同梱が必要、の 3 点を確認した。日本語ユーザー向けには `gpui_platform_web` の修正が前提（3 章）。
 - **GPUI Kit を使う場合**: 入力部品側の IME 処理は整っている。ただし OS 層（上記の制約）は GPUI 本体の問題なので、Kit では解決しない。
 
 ## 6. 導入前の確認項目
