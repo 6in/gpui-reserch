@@ -135,7 +135,7 @@ sudo apt install build-essential pkg-config libfontconfig-dev \
 
 ## 6. エコシステム
 
-- **Longbridge gpui-component / GPUI Kit**: 60+ のスタイル付きコンポーネント（Button, Input, Table, Dock, Chart 等）。`gpui-base`（スタイル無しの振る舞い層）+ `gpui-component`（スタイル層）を `gpui-kit` でまとめる構成。Longbridge Pro（商用トレーディングアプリ）で実運用。GPUI Kit 0.9.0 (2026-11) は GPUI のスナップショットを固定同梱。
+- **Longbridge gpui-component / GPUI Kit**: 約 80 コンポーネント。`gpui-base`（スタイル無し）+ `gpui-component`（スタイル付き）を `gpui-kit` でまとめる。0.13.0 (2026-12-07) は公式 `gpui =0.3.0` に固定。詳細は [gpui-component.md](./gpui-component.md)。
 - **採用例**: Zed, Delta (Zed 社), GitComet, OpenLogi, Quiet.md など。
 - [Awesome GPUI](https://zed-industries.github.io/awesome-gpui/) に一覧。
 
