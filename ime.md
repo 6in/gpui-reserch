@@ -102,22 +102,52 @@ CJK フォント無しの表示: [no-cjk-font.png](./assets/ime-web/no-cjk-font.
 
 macOS の Vim `jj` 問題などは、2026-03 に `prefers_ime_for_printable_keys` の追加で修正済み。
 
-## 5. 評価
+## 5. Zed 内蔵ターミナルでの日本語入力
+
+対象: zed-industries/zed main (`3eac46f`, 2026-12-11) の `crates/terminal_view/src/terminal_element.rs`（`TerminalInputHandler`）
+
+ターミナルは GPUI の部品ではなく、Zed 側の実装。GPUI Kit にもターミナル部品は無い。
+
+### 全 OS 共通の問題（ソースで確認）
+| 項目 | 内容 | 影響 |
+|---|---|---|
+| 未確定文字列の描画 | セルのグリッドに並べず、`shape_line` で通常の文字列として重ねて描画（下線付き、背景で下の文字を隠す） | 全角 2 セル分の幅にならず、確定した瞬間に位置・幅がずれる（[#61724](https://github.com/zed-industries/zed/issues/61724)） |
+| 折り返し | 1 行で描画するだけ | 長い未確定文字列は、行末を越えてはみ出す |
+| 候補ウィンドウの位置 | `bounds_for_range` を `cell_width × UTF-16 の文字数` で計算 | 全角文字は 1 文字で 2 セル使うため、IME が文節の位置を問い合わせると実際の半分の位置を返し、候補ウィンドウがずれる |
+| 再変換・文脈 | `text_for_range` が常に `None` | 再変換や、IME が前後の文脈を使う機能は効かない |
+| 文節の表示 | `replace_and_mark_text_in_range` の `new_marked_range` を無視 | 変換中の文節（注目文節）の区別が無い |
+
+### OS 別
+| OS | 状況 |
+|---|---|
+| macOS | [#9900](https://github.com/zed-industries/zed/issues/9900)（未確定文字列が表示されない）は、PR #29879「terminal: Implement basic Japanese IME support on macOS」で対応済み。実用水準だが、上の共通の問題は残る。 |
+| Windows | 共通の問題に加えて、GPUI の IMM32 の制約（候補位置を点でしか指定しない）がそのまま乗る。[#64850](https://github.com/zed-industries/zed/issues/64850)（候補が入力行に重なる、Open）、[#56149](https://github.com/zed-industries/zed/issues/56149)（中国語 IME で候補が画面上部に出る、Not planned）。 |
+| Linux | ターミナル固有の報告は見つからなかった。共通の問題と、XIM / text-input-v3 の制約（2 章）はそのまま当てはまる。 |
+
+### 支障が出やすい場面
+- 長い文を一度に変換する（はみ出し、候補位置のずれ）
+- 行末の近くで変換する
+- Windows で、画面の下の方で入力する（候補ウィンドウが反転して重なる）
+
+いずれもソースと issue からの判断で、実機での確認はしていない。
+
+## 6. 評価
 
 - **macOS**: 実用上問題なし。
 - **Windows**: 入力・変換・確定はできる。ただし、候補ウィンドウの位置、英数キー・半角/全角キーの扱い、TSF 未対応（再変換、IME 側の文脈利用、一部の IME 機能）で、ネイティブアプリより劣る。日本語ユーザー向けの製品なら、事前の検証が必須。
 - **Linux**: 環境依存が大きい。Wayland + fcitx5 が最も安定しやすい。X11 + XIM は IME によって不具合が出る。
 - **Web (WASM)**: IME の基準が左上に固定される、Safari 型や isComposing 付きの Enter でキーバインドが誤発火する、CJK フォントの同梱が必要、の 3 点を確認した。日本語ユーザー向けには `gpui_platform_web` の修正が前提（3 章）。
+- **Zed 内蔵ターミナル**: エディタ部分より劣る。未確定文字列の幅・折り返し、候補位置のずれが全 OS 共通（5 章）。
 - **GPUI Kit を使う場合**: 入力部品側の IME 処理は整っている。ただし OS 層（上記の制約）は GPUI 本体の問題なので、Kit では解決しない。
 
-## 6. 導入前の確認項目
+## 7. 導入前の確認項目
 
 1. Windows: MS-IME と Google 日本語入力で、候補ウィンドウの位置（特に画面下端）、英数キー、半角/全角キー、再変換（変換キー）
 2. Linux: GNOME / KDE の Wayland と X11、それぞれ fcitx5-mozc と IBus-mozc で、変換中の Enter、Esc、矢印キーの挙動
 3. 変換中にアプリのキーバインド（Enter 送信、Esc で閉じる など）が誤って発火しないこと
 4. 長い文節、サロゲートペア（𠮷 など）、絵文字を含む入力でのカーソル位置
 
-## 7. 参考
+## 8. 参考
 
 - `gpui/crates/gpui/src/platform.rs`（`InputHandler`）、`gpui/crates/gpui/src/input.rs`
 - `gpui/crates/gpui_platform_windows/src/events.rs`（IMM32）
@@ -125,4 +155,5 @@ macOS の Vim `jj` 問題などは、2026-03 に `prefers_ime_for_printable_keys
 - `gpui/crates/gpui_platform_macos/src/window.rs`
 - `gpui/crates/gpui_platform_web/src/{ime_mirror,events}.rs`
 - `gpui-kit/crates/kit/tests/integration/input/composition.rs`
+- `zed/crates/terminal_view/src/terminal_element.rs`（`TerminalInputHandler`）
 - [herdr-app#1487](https://github.com/herdrdev/herdr-app/issues/1487)（Windows の候補ウィンドウ重なりの原因分析。第三者による）
