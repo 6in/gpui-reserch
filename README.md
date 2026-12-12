@@ -177,3 +177,8 @@ sudo apt install build-essential pkg-config libfontconfig-dev \
 - [Rust UI Framework GPUI Goes Standalone](https://appdevelopermagazine.com/rust-ui-framework-gpui-goes-standalone/)
 - [Zed splits GPUI Rust UI framework into its own repository — FOSSWire](https://fosswire.org/news/zed-splits-gpui-rust-ui-framework-into-its-own-repository)
 - [The State of Rust GUI – The Good and Bad](https://weeklyrust.substack.com/p/the-state-of-rust-gui-the-good-and-bad)
+
+## 関連メモ
+
+- [gpui-component.md](./gpui-component.md): gpui-component / GPUI Kit
+- [ime.md](./ime.md): 日本語入力 (IME) 対応
