@@ -1,0 +1,205 @@
+diff --git a/crates/gpui_platform_web/src/events.rs b/crates/gpui_platform_web/src/events.rs
+index bec38cc..011cdef 100644
+--- a/crates/gpui_platform_web/src/events.rs
++++ b/crates/gpui_platform_web/src/events.rs
+@@ -2,11 +2,11 @@ use gpui_util::collections::FxHashMap;
+ use std::rc::Rc;
+ 
+ use gpui::{
+-    Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, GestureTuning,
+-    Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
+-    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchId,
+-    TouchPhase, point, px,
++    Bounds, Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult,
++    GestureTuning, Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
++    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
++    MouseUpEvent, NavigationDirection, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
++    ScrollSource, TouchEvent, TouchId, TouchPhase, point, px,
+ };
+ use wasm_bindgen::prelude::*;
+ 
+@@ -483,6 +483,29 @@ impl WebWindowInner {
+         })
+     }
+ 
++    /// Moves the hidden IME element to the input handler's caret (the start
++    /// of the marked text while composing), so the browser opens IME
++    /// candidate windows next to the text being edited instead of at the
++    /// viewport origin.
++    pub(crate) fn update_ime_anchor(&self) {
++        let Some(Some(bounds)) = self.with_input_handler(|handler| handler.ime_candidate_bounds())
++        else {
++            return;
++        };
++        self.place_ime_anchor(bounds);
++    }
++
++    /// Places the hidden IME element over `bounds`, given in window
++    /// coordinates (CSS pixels relative to the canvas).
++    pub(crate) fn place_ime_anchor(&self, bounds: Bounds<Pixels>) {
++        let canvas = self.canvas.get_bounding_client_rect();
++        self.ime_mirror.place_at(
++            canvas.left() + f64::from(f32::from(bounds.origin.x)),
++            canvas.top() + f64::from(f32::from(bounds.origin.y)),
++            f64::from(f32::from(bounds.size.height)),
++        );
++    }
++
+     /// See [`ImeMirror::schedule_sync`].
+     fn schedule_ime_mirror_sync(self: &Rc<Self>) {
+         ImeMirror::schedule_sync(self);
+@@ -731,6 +754,21 @@ impl WebWindowInner {
+                 return;
+             }
+ 
++            // Keys the IME consumes must not reach the keymap. Browsers report
++            // them differently: Chromium on Windows sends `key: "Process"`
++            // while composing, some send the real key with `isComposing`, and
++            // Safari sends the Enter that confirms a conversion *after*
++            // `compositionend` with `isComposing: false` but `keyCode` 229.
++            // Dispatching any of these would run bindings such as
++            // `enter` → submit, or replace the marked text.
++            if this.is_composing.get() || event.is_composing() {
++                event.prevent_default();
++                return;
++            }
++            if event.key_code() == 229 && !this.touch_input {
++                return;
++            }
++
+             let is_held = event.repeat();
+             let key_char = compute_key_char(&event, &key, &modifiers);
+ 
+@@ -768,11 +806,6 @@ impl WebWindowInner {
+                 }
+             }
+ 
+-            if this.is_composing.get() || event.is_composing() {
+-                event.prevent_default();
+-                return;
+-            }
+-
+             if keystroke_inserts_text(&modifiers, this.is_mac)
+                 && let Some(text) = key_char
+             {
+@@ -1141,6 +1174,7 @@ impl WebWindowInner {
+         let this = Rc::clone(self);
+         self.listen_input("compositionstart", move |_event: JsValue| {
+             this.is_composing.set(true);
++            this.update_ime_anchor();
+         })
+     }
+ 
+@@ -1153,6 +1187,7 @@ impl WebWindowInner {
+             this.with_input_handler(|handler| {
+                 handler.replace_and_mark_text_in_range(None, &data, None);
+             });
++            this.update_ime_anchor();
+         })
+     }
+ 
+diff --git a/crates/gpui_platform_web/src/ime_mirror.rs b/crates/gpui_platform_web/src/ime_mirror.rs
+index 5cb08b5..8e6e973 100644
+--- a/crates/gpui_platform_web/src/ime_mirror.rs
++++ b/crates/gpui_platform_web/src/ime_mirror.rs
+@@ -55,6 +55,9 @@ const MIN_EDGE_CHARS: usize = 64;
+ /// virtual-keyboard control, and [`ImeMirror::schedule_sync`].
+ pub(crate) struct ImeMirror {
+     element: web_sys::HtmlTextAreaElement,
++    /// Last viewport placement written by [`ImeMirror::place_at`], in whole
++    /// CSS pixels, so repeated requests for the same caret skip style writes.
++    placement: Cell<Option<(i32, i32, i32)>>,
+     /// The mirror text most recently synced to (or observed in) the hidden
+     /// element. `input` events diff the element's new value against this to
+     /// recover what edit the IME performed.
+@@ -104,6 +107,16 @@ impl ImeMirror {
+         style.set_property("width", "1px").ok();
+         style.set_property("height", "1px").ok();
+         style.set_property("opacity", "0").ok();
++        // Browsers anchor IME candidate and composition windows to the caret
++        // of the focused editable element. `place_at` moves this element to
++        // the app's caret; keep its own caret on one unwrapped line inside the
++        // box so that anchor stays where the element is placed.
++        style.set_property("padding", "0").ok();
++        style.set_property("border", "0").ok();
++        style.set_property("margin", "0").ok();
++        style.set_property("resize", "none").ok();
++        style.set_property("overflow", "hidden").ok();
++        style.set_property("white-space", "pre").ok();
+         // Android Chrome zooms the visual viewport onto a focused text input
+         // whose font is smaller than 16px; with page zoom disabled the user
+         // can never zoom back out, so keep the hidden IME input at 16px.
+@@ -129,6 +142,7 @@ impl ImeMirror {
+             window_hint: Cell::new(0),
+             sync_scheduled: Cell::new(false),
+             selection_import_rejected: Cell::new(false),
++            placement: Cell::new(None),
+         };
+         // Until an input handler asks otherwise, the element is an IME
+         // conduit, not a form field: browser-side text assistance would
+@@ -178,6 +192,30 @@ impl ImeMirror {
+         };
+     }
+ 
++    /// Moves the element so its caret sits over the app's caret, given in
++    /// viewport CSS pixels. Only style is written (never value or
++    /// selection), so this does not restart the IME's input connection and
++    /// is safe mid-composition.
++    pub(crate) fn place_at(&self, left: f64, top: f64, height: f64) {
++        let placement = (
++            left.round() as i32,
++            top.round() as i32,
++            height.max(1.0).round() as i32,
++        );
++        if self.placement.get() == Some(placement) {
++            return;
++        }
++        self.placement.set(Some(placement));
++        let (left, top, height) = placement;
++        let style = self.element.style();
++        style.set_property("left", &format!("{left}px")).ok();
++        style.set_property("top", &format!("{top}px")).ok();
++        style.set_property("height", &format!("{height}px")).ok();
++        style
++            .set_property("line-height", &format!("{height}px"))
++            .ok();
++    }
++
+     pub(crate) fn event_target(&self) -> &web_sys::EventTarget {
+         self.element.as_ref()
+     }
+@@ -297,6 +335,7 @@ impl ImeMirror {
+             move || {
+                 window.ime_mirror.sync_scheduled.set(false);
+                 sync(&window);
++                window.update_ime_anchor();
+             }
+         });
+         window
+diff --git a/crates/gpui_platform_web/src/window.rs b/crates/gpui_platform_web/src/window.rs
+index 01b0374..b891f42 100644
+--- a/crates/gpui_platform_web/src/window.rs
++++ b/crates/gpui_platform_web/src/window.rs
+@@ -467,6 +467,10 @@ impl WebWindowInner {
+                     })
+                 },
+             );
++            // Layout just changed, so caret bounds from the input handler
++            // are current: keep the IME anchor on the caret. `place_at`
++            // skips the style write when the caret did not move.
++            this.update_ime_anchor();
+         });
+ 
+         let js_func: js_sys::Function =
+@@ -1033,7 +1037,9 @@ impl PlatformWindow for WebWindow {
+         self.inner.state.borrow().renderer.gpu_specs()
+     }
+ 
+-    fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
++    fn update_ime_position(&self, bounds: Bounds<Pixels>) {
++        self.inner.place_ime_anchor(bounds);
++    }
+ 
+     fn request_decorations(&self, _decorations: WindowDecorations) {}
+ 

@@ -83,6 +83,55 @@ CJK フォント無しの表示: [no-cjk-font.png](./assets/ime-web/no-cjk-font.
 - ヘッドレスなので、OS の IME 候補ウィンドウ自体は描画されない。1 は、IME の基準になる要素の位置から判断している。
 - 6・7 は実ブラウザのイベント順序を合成イベントで再現したもの。どのブラウザがどの順序で送るかは、実機での確認が必要。
 
+### 修正の試作（2026-12-12）
+
+パッチ: [patches/gpui-web-ime-anchor.patch](./patches/gpui-web-ime-anchor.patch)
+- 対象: zed-industries/gpui `2935852` の `crates/gpui_platform_web` のみ
+- 規模: 3 ファイル、+91 / -11
+
+変更内容:
+1. **IME の基準位置をキャレットに合わせる**
+   - `ImeMirror::place_at` を追加。隠し textarea の `left` / `top` / `height` / `line-height` を書き換える。value や selection には触らないので、IME は再起動しない。同じ位置への書き込みは省く。
+   - textarea に `padding:0; border:0; white-space:pre; overflow:hidden` を付け、内部のキャレットが 1 行のまま箱の中に収まるようにした。
+   - `WebWindowInner::update_ime_anchor` を追加。`PlatformInputHandler::ime_candidate_bounds()` で位置を取得する（変換中は未確定文字列の先頭、それ以外はキャレット）。canvas の `getBoundingClientRect` を足して、ビューポート座標に変換する。
+   - 位置の更新タイミング: `compositionstart`、`compositionupdate`、遅延 sync の後、毎フレームの描画後。
+   - これまで何もしていなかった `PlatformWindow::update_ime_position` も実装した（`invalidate_character_coordinates` 経由の通知に対応）。
+2. **IME が使ったキーをキーマップに渡さない**
+   - `keydown` で、キーマップへの dispatch より**前**に次を判定するようにした。
+     - `is_composing` / `event.isComposing` → `preventDefault` して終了（従来は dispatch の後に判定していた）
+     - `keyCode == 229`（タッチ入力以外）→ dispatch せずに終了（Safari 型の、確定用 Enter への対策）
+   - dispatch の後にあった、重複する composing 判定は削除。
+
+検証（同じスクリプト、ヘッドレス Chromium）:
+
+| 確認項目 | 修正前 | 修正後 |
+|---|---|---|
+| textarea の位置（ASCII 入力後） | (0,0) | (48,33)、h=30 = キャレット |
+| 同（変換中） | (0,0) | (48,33) = 未確定文字列の先頭 |
+| 同（確定後） | (0,0) | (120,33) = 「日本語」の後ろ |
+| isComposing 付き Enter | 「さ」が消えて `⏎` | 「さ」が確定し、`⏎` は入らない |
+| Safari 型 Enter | `た⏎` | `た` のみ |
+| Chrome 型 Enter | 問題なし | 問題なし |
+
+![修正前後の IME 基準位置](./assets/ime-web/anchor-before-after.png)
+
+![修正後の入力シーケンス](./assets/ime-web/sequence-patched.png)
+
+上から: 変換中 / 確定 / isComposing 付き Enter / Safari 型 Enter。
+
+確認済み:
+- `cargo test -p gpui_platform_web`（20 件、すべて成功）
+- `cargo clippy --target wasm32-unknown-unknown -p gpui_platform_web`（警告なし）
+- `cargo fmt --check`
+
+未確認・残課題:
+- 実際の OS の IME（MS-IME、Google 日本語入力、macOS の日本語入力）で、候補ウィンドウが実際にこの位置に出るか。ヘッドレスでは確認できない。
+- 実機の Safari / Firefox / macOS の Chrome での Enter の挙動。
+- 文節情報が無い問題は未対応（ブラウザの API の制約）。
+- CJK フォントはアプリ側の対応が必要（パッチの範囲外）。
+- 毎フレーム `ime_candidate_bounds()` を呼ぶコスト。入力欄にフォーカスがある時だけで、位置が同じならスタイルは書き換えないが、計測はしていない。
+- upstream に出すなら、GitHub Discussion か issue を先に立てる必要がある（CONTRIBUTING の方針）。
+
 ### 評価
 - 入力・変換・確定の基本動作はできる。
 - ただしデスクトップブラウザでは、候補ウィンドウの位置ずれがほぼ確実に起きる構造なので、ネイティブ版（macOS / Windows）より日本語入力の体験は劣る。
