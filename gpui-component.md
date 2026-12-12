@@ -152,7 +152,24 @@ fn main() {
 
 **向いている用途**: トレーディングツール、管理画面、IDE 風のアプリなど、表・パネル・エディタを多用するデスクトップアプリ。素の GPUI を使うなら、ほぼ必須の選択肢。
 
-## 8. 参考
+## 8. ライセンス
+
+| 対象 | ライセンス | 根拠 |
+|---|---|---|
+| ソースコード（gpui-kit / gpui-base / gpui-component / gpui-shell など、license 指定のある 8 crate すべて） | Apache-2.0 | 各 `Cargo.toml` の `license`、`LICENSE-APACHE` |
+| ドキュメント中のコード例 | Apache-2.0 | `LICENSE-DOCS.md` |
+| ドキュメントの文章・オリジナルの図（gpui-kit.com の docs / base / component / shell と中国語版） | Apache-2.0 に加えて CC BY 4.0 でも利用可 | `LICENSE-DOCS.md` |
+| 同梱アイコン（Lucide、`gpui-kit-assets` 内） | ISC（crate 自体は Apache-2.0） | `crates/assets/LICENSE-LUCIDE` |
+| GPUI 本体（依存） | Apache-2.0（Zed の表示を残して再配布） | README |
+| デザインの元（shadcn/ui） | MIT | — |
+
+- 商用利用・改変は自由。ソースの公開義務も無い。
+- 配布時は Apache-2.0 の LICENSE / NOTICE と、Lucide（ISC）の著作権表示を含める。
+- ドキュメントの文章を CC BY 4.0 で流用する場合は、「GPUI Kit」の表記、元ページへのリンク、CC BY 4.0 へのリンク、改変した旨の明記が必要。
+- CC BY 4.0 の追加付与は、`LICENSE-DOCS.md` が追加されたリビジョン以降のドキュメントにのみ適用される。第三者が作成した素材は元のライセンスのまま。
+- 未確認: `gpui-shell` が使う QuickJS 系 crate など、推移的な依存のライセンス。製品として配布する前に `cargo deny` / `cargo about` で確認すること。
+
+## 9. 参考
 
 - https://github.com/longbridge/gpui-kit （README、docs/ARCHITECTURE.md、website/docs/faq.md、website/docs/comparison.md、release-notes.md）
 - https://gpui-kit.com
